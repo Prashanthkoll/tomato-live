@@ -19,6 +19,7 @@ RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
+COPY public ./public
 RUN mkdir -p /app/data
 
 EXPOSE 3000

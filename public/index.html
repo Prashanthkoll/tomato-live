@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tomato Live — Dispatch Control Room</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      crossorigin=""
+    />
+    <link rel="stylesheet" href="/dashboard/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo-dot"></div>
+        <div>
+          <h1>Tomato Live</h1>
+          <p class="subtitle">Order Dispatch &amp; Live Tracking Control Room</p>
+        </div>
+      </div>
+
+      <div class="kpis" id="kpis">
+        <div class="kpi">
+          <span class="kpi-label">Status</span>
+          <span class="kpi-val ok" id="kpi-status">Connecting…</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Online Riders</span>
+          <span class="kpi-val" id="kpi-riders">0</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Offers Accepted</span>
+          <span class="kpi-val" id="kpi-accepted">0</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Batched</span>
+          <span class="kpi-val accent" id="kpi-batched">0</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Queue Depth</span>
+          <span class="kpi-val" id="kpi-queue">0</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <a href="/docs" target="_blank" rel="noreferrer" class="btn ghost">Swagger /docs</a>
+        <button id="btn-seed" class="btn primary">Launch Demo City</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- LEFT COLUMN: Live City Map + SSE Tracker -->
+      <section class="left-col">
+        <div class="card map-card">
+          <div class="card-head">
+            <div class="card-title-row">
+              <h2>Live City Map</h2>
+              <span class="badge live" id="sse-badge">SSE Idle</span>
+            </div>
+            <div class="map-controls">
+              <label class="toggle">
+                <input type="checkbox" id="toggle-automove" disabled />
+                <span>Auto-Move Riders (2s)</span>
+              </label>
+              <button id="btn-center-map" class="btn ghost sm">Recenter</button>
+            </div>
+          </div>
+          <div id="map" class="map-container"></div>
+          <div class="map-legend">
+            <span><i class="dot rest"></i>Restaurant</span>
+            <span><i class="dot rider"></i>Rider (online)</span>
+            <span><i class="dot rider-busy"></i>Rider (assigned)</span>
+            <span><i class="dot dropoff"></i>Dropoff</span>
+            <span class="legend-right" id="eta-banner">ETA: —</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>Live Order Tracker (SSE)</h2>
+            <span class="mono muted" id="active-order-id">No active order</span>
+          </div>
+
+          <div class="stepper" id="order-stepper">
+            <div class="step" data-step="PLACED"><span>1</span>PLACED</div>
+            <div class="step" data-step="ACCEPTED"><span>2</span>ACCEPTED</div>
+            <div class="step" data-step="READY"><span>3</span>READY</div>
+            <div class="step" data-step="PICKED_UP"><span>4</span>PICKED_UP</div>
+            <div class="step" data-step="DELIVERED"><span>5</span>DELIVERED</div>
+          </div>
+
+          <div class="tracker-meta" id="tracker-meta">
+            <div><span class="muted">Payment:</span> <strong id="meta-payment">—</strong></div>
+            <div><span class="muted">Total:</span> <strong id="meta-total">—</strong></div>
+            <div><span class="muted">Surge:</span> <strong id="meta-surge">—</strong></div>
+            <div><span class="muted">Rider:</span> <strong id="meta-rider">—</strong></div>
+            <div><span class="muted">Batched:</span> <strong id="meta-batched">—</strong></div>
+            <div><span class="muted">ETA:</span> <strong id="meta-eta">—</strong></div>
+          </div>
+
+          <div class="stream-log" id="sse-log">
+            <div class="log-empty">Launch a demo city and place an order to see live SSE events here.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: Control Tabs -->
+      <section class="right-col">
+        <div class="card console-card">
+          <div class="tabs">
+            <button class="tab active" data-tab="flow">Order Flow</button>
+            <button class="tab" data-tab="riders">Riders &amp; Race</button>
+            <button class="tab" data-tab="support">AI Support</button>
+          </div>
+
+          <!-- TAB 1: Order Flow -->
+          <div class="tab-panel active" id="tab-flow">
+            <div class="panel-section">
+              <h3>1. Create Order (Idempotent)</h3>
+              <div class="field-row">
+                <label>Restaurant</label>
+                <select id="sel-restaurant" disabled>
+                  <option value="">Seed demo city first</option>
+                </select>
+              </div>
+              <div class="field-grid">
+                <div class="field-row">
+                  <label>Item</label>
+                  <input id="inp-item-name" type="text" value="Masala Dosa" />
+                </div>
+                <div class="field-row">
+                  <label>Qty</label>
+                  <input id="inp-item-qty" type="number" min="1" max="10" value="2" />
+                </div>
+                <div class="field-row">
+                  <label>Price (₹)</label>
+                  <input id="inp-item-price" type="number" min="1" value="140" />
+                </div>
+              </div>
+              <div class="field-row">
+                <label>Idempotency-Key</label>
+                <div class="inline-group">
+                  <input id="inp-idem-key" type="text" class="mono" placeholder="auto-generated" />
+                  <button id="btn-new-key" class="btn ghost sm">New Key</button>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button id="btn-create-order" class="btn primary" disabled>POST /api/orders</button>
+                <button id="btn-replay-order" class="btn ghost" disabled>Replay Same Key</button>
+              </div>
+            </div>
+
+            <div class="panel-section">
+              <h3>2. Payment Webhook (HMAC-SHA256)</h3>
+              <p class="hint">
+                Signs the raw JSON body in-browser with Web Crypto (<code>whsec_aiopen_r2_test</code>) and verifies forgery &amp; replay defenses.
+              </p>
+              <div class="btn-row wrap">
+                <button id="btn-pay-valid" class="btn success" disabled>Send Valid Webhook</button>
+                <button id="btn-pay-dup" class="btn ghost" disabled>Replay Duplicate</button>
+                <button id="btn-pay-forged" class="btn danger" disabled>Send Forged Sig</button>
+              </div>
+            </div>
+
+            <div class="panel-section">
+              <h3>3. State Machine Controls</h3>
+              <div class="btn-row wrap">
+                <button id="btn-status-ready" class="btn primary" disabled>Mark READY (Dispatch)</button>
+                <button id="btn-status-picked" class="btn ghost" disabled>PICKED_UP</button>
+                <button id="btn-status-delivered" class="btn success" disabled>DELIVERED</button>
+                <button id="btn-status-illegal" class="btn danger" disabled>Try Illegal Jump</button>
+              </div>
+            </div>
+
+            <div class="panel-section grow">
+              <h3>Action Log</h3>
+              <div class="action-log" id="action-log"></div>
+            </div>
+          </div>
+
+          <!-- TAB 2: Riders & Concurrency Race -->
+          <div class="tab-panel" id="tab-riders">
+            <div class="panel-section">
+              <div class="panel-head-row">
+                <h3>Active Riders</h3>
+                <button id="btn-refresh-offers" class="btn ghost sm" disabled>Refresh Offers</button>
+              </div>
+              <p class="hint">
+                When an order is marked <strong>READY</strong>, the async worker offers it to the nearest free rider (or a route-compatible rider for batching).
+              </p>
+              <div id="riders-list" class="riders-list">
+                <div class="log-empty">No riders seeded yet. Click <strong>Launch Demo City</strong>.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: Grounded AI Support -->
+          <div class="tab-panel" id="tab-support">
+            <div class="panel-section">
+              <h3>Ask Tomato AI Support</h3>
+              <p class="hint">
+                Answers strictly from live DB tool calls (<code>get_order_status</code>, <code>get_order_timeline</code>, <code>get_eta_and_location</code>, <code>classify_delay_reason</code>).
+              </p>
+              <div class="chip-row">
+                <button class="chip" data-q="Where is my order?">Where is my order?</button>
+                <button class="chip" data-q="Why is it late?">Why is it late?</button>
+                <button class="chip" data-q="Who is my assigned rider and what is the ETA?">Rider &amp; ETA?</button>
+              </div>
+              <div class="inline-group">
+                <input
+                  id="inp-support-q"
+                  type="text"
+                  value="Where is my order and why is it late?"
+                  placeholder="Ask about the active order…"
+                />
+                <button id="btn-support-ask" class="btn primary" disabled>Ask</button>
+              </div>
+            </div>
+
+            <div class="panel-section grow">
+              <h3>Grounded Response</h3>
+              <div id="support-result" class="support-result">
+                <div class="log-empty">Create an order and ask a question to inspect the tool-grounded response.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script
+      src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+      crossorigin=""
+    ></script>
+    <script src="/dashboard/app.js"></script>
+  </body>
+</html>

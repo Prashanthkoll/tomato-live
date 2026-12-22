@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../config.js";
 import type { Db } from "../db.js";
@@ -19,11 +21,27 @@ export function registerOpsRoutes(
     async () => ({
       service: "tomato-live",
       status: "ok",
+      dashboard: "/dashboard",
       docs: "/docs",
       health: "/health",
       metrics: "/api/metrics",
     }),
   );
+
+  // Live portfolio dashboard (static assets from public/)
+  const publicDir = path.resolve(process.cwd(), "public");
+  const serveStatic = (filename: string, contentType: string) => async (_req: unknown, reply: { type: (t: string) => { send: (b: string) => unknown }; status: (c: number) => { send: (b: string) => unknown } }) => {
+    const filePath = path.join(publicDir, filename);
+    if (!fs.existsSync(filePath)) {
+      return reply.status(404).send("Dashboard asset not found");
+    }
+    return reply.type(contentType).send(fs.readFileSync(filePath, "utf8"));
+  };
+
+  app.get("/dashboard", { schema: { hide: true } }, serveStatic("index.html", "text/html; charset=utf-8"));
+  app.get("/dashboard/", { schema: { hide: true } }, serveStatic("index.html", "text/html; charset=utf-8"));
+  app.get("/dashboard/styles.css", { schema: { hide: true } }, serveStatic("styles.css", "text/css; charset=utf-8"));
+  app.get("/dashboard/app.js", { schema: { hide: true } }, serveStatic("app.js", "application/javascript; charset=utf-8"));
 
   app.get(
     "/health",

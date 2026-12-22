@@ -2,6 +2,7 @@
 
 Backend service for city-scale food delivery: idempotent orders, strict state machine, high-frequency rider GPS ingestion, async race-safe dispatch queue, real-time SSE tracking with live ETA, HMAC-signed payment webhooks, and grounded AI support.
 
+> **Live Control-Room Dashboard:** `GET /dashboard` (interactive city map, SSE tracker, HMAC webhook tester, 5x race button & AI support chat)  
 > **Interactive OpenAPI Docs:** `GET /docs` (OpenAPI 3.1 JSON at `/docs/json`)  
 > **Architecture Walkthrough:** See [ARCHITECTURE.md](./ARCHITECTURE.md)
 
