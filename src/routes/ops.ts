@@ -109,4 +109,91 @@ export function registerOpsRoutes(
       return { restaurants: rows };
     },
   );
+
+  // Read-only live snapshot for /dashboard so seeded DB state renders immediately on load (no tokens/PII)
+  app.get(
+    "/api/ops/snapshot",
+    {
+      schema: {
+        hide: true,
+      },
+    },
+    async () => {
+      const restaurants = db
+        .prepare("SELECT id, name, lat, lng, avg_prep_sec FROM restaurants ORDER BY created_at DESC LIMIT 50")
+        .all();
+
+      const riderRows = db
+        .prepare("SELECT id, name, status, capacity, active_orders, lat, lng, last_seen_at FROM riders ORDER BY created_at DESC LIMIT 100")
+        .all() as Array<{
+        id: string;
+        name: string;
+        status: string;
+        capacity: number;
+        active_orders: number;
+        lat: number | null;
+        lng: number | null;
+        last_seen_at: number | null;
+      }>;
+
+      const riders = riderRows.map((r) => {
+        const live = geo.getRider(r.id);
+        return {
+          id: r.id,
+          name: r.name,
+          status: live ? (live.online ? "ONLINE" : "OFFLINE") : r.status,
+          capacity: r.capacity,
+          active_orders: r.active_orders,
+          lat: live?.lat ?? r.lat,
+          lng: live?.lng ?? r.lng,
+          last_seen_at: live?.lastSeenAt
+            ? new Date(live.lastSeenAt).toISOString()
+            : r.last_seen_at
+              ? new Date(r.last_seen_at).toISOString()
+              : null,
+        };
+      });
+
+      const orderRows = db
+        .prepare(
+          `SELECT id, restaurant_id, assigned_rider_id, status, payment_status, total, surge_multiplier,
+                  is_batched, dropoff_lat, dropoff_lng, eta_seconds, delay_reason, placed_at, updated_at
+           FROM orders ORDER BY placed_at DESC LIMIT 50`,
+        )
+        .all() as Array<{
+        id: string;
+        restaurant_id: string;
+        assigned_rider_id: string | null;
+        status: string;
+        payment_status: string;
+        total: number;
+        surge_multiplier: number;
+        is_batched: number;
+        dropoff_lat: number;
+        dropoff_lng: number;
+        eta_seconds: number | null;
+        delay_reason: string | null;
+        placed_at: number;
+        updated_at: number;
+      }>;
+
+      const orders = orderRows.map((o) => ({
+        id: o.id,
+        restaurant_id: o.restaurant_id,
+        assigned_rider_id: o.assigned_rider_id,
+        status: o.status,
+        payment_status: o.payment_status,
+        total: Number(o.total.toFixed(2)),
+        surge_multiplier: o.surge_multiplier,
+        is_batched: Boolean(o.is_batched),
+        dropoff: { lat: o.dropoff_lat, lng: o.dropoff_lng },
+        eta_seconds: o.eta_seconds,
+        delay_reason: o.delay_reason,
+        placed_at: new Date(o.placed_at).toISOString(),
+        updated_at: new Date(o.updated_at).toISOString(),
+      }));
+
+      return { restaurants, riders, orders };
+    },
+  );
 }

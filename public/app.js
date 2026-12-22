@@ -116,9 +116,9 @@
     }).addTo(state.map);
   }
 
-  function updateRiderMarker(riderId, lat, lng, isAssigned = false) {
+  function updateRiderMarker(riderId, lat, lng, isAssigned = false, isOffline = false) {
     state.riderPositions.set(riderId, { lat, lng });
-    const color = isAssigned ? "#f59e0b" : "#10b981";
+    const color = isOffline ? "#64748b" : isAssigned ? "#f59e0b" : "#10b981";
     const existing = state.riderMarkers.get(riderId);
     if (existing) {
       existing.setLatLng([lat, lng]);
@@ -126,10 +126,111 @@
     } else {
       const m = L.marker([lat, lng], { icon: makeCircleIcon(color, "", 14) })
         .addTo(state.map)
-        .bindTooltip(`Rider ${riderId}`, { direction: "top" });
+        .bindTooltip(`Rider ${riderId}${isOffline ? " (offline)" : ""}`, { direction: "top" });
       state.riderMarkers.set(riderId, m);
     }
     drawRouteLine();
+  }
+
+  function statusBadgeClass(status) {
+    if (status === "DELIVERED") return "live connected";
+    if (status === "PICKED_UP" || status === "READY") return "info";
+    if (status === "ACCEPTED") return "warn";
+    if (status === "CANCELLED") return "danger";
+    return "";
+  }
+
+  async function loadSnapshot() {
+    const res = await api("/api/ops/snapshot");
+    if (!res.ok) return;
+    const { restaurants = [], riders = [], orders = [] } = res.json || {};
+
+    // Plot restaurants if not yet plotted by Launch Demo City
+    if (state.restMarkers.length === 0 && restaurants.length > 0) {
+      for (const info of restaurants) {
+        const marker = L.marker([info.lat, info.lng], {
+          icon: makeCircleIcon("#ff4d3d", "R", 18),
+        })
+          .addTo(state.map)
+          .bindTooltip(`${info.name} (${info.id})`);
+        state.restMarkers.push(marker);
+      }
+      if (state.restaurants.length === 0) {
+        const sel = $("sel-restaurant");
+        sel.innerHTML = restaurants
+          .map((r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)} (${escapeHtml(r.id)}) — read-only</option>`)
+          .join("");
+      }
+    }
+
+    // Plot riders from DB (keeps interactive riders intact when seeded from UI)
+    for (const r of riders) {
+      if (r.lat !== null && r.lng !== null) {
+        updateRiderMarker(r.id, r.lat, r.lng, r.active_orders > 0, r.status !== "ONLINE");
+      }
+    }
+
+    // Populate Riders list in read-only mode if user hasn't clicked Launch Demo City yet
+    if (state.riders.length === 0 && riders.length > 0) {
+      $("riders-list").innerHTML = riders
+        .map(
+          (r) => `
+          <div class="rider-card">
+            <div class="rider-card-head">
+              <span class="rider-id">${escapeHtml(r.id)}</span>
+              <div>
+                <span class="badge ${r.status === "ONLINE" ? "live connected" : "danger"}">${escapeHtml(r.status)}</span>
+                <span class="badge info">${r.active_orders}/${r.capacity}</span>
+              </div>
+            </div>
+            <div class="muted" style="font-size:11px;">${escapeHtml(r.name)} • Click <strong>Launch Demo City</strong> for interactive offers/race</div>
+          </div>`,
+        )
+        .join("");
+    }
+
+    // Render Recent Orders table
+    const listEl = $("recent-orders");
+    if (orders.length === 0) {
+      listEl.innerHTML = '<div class="log-empty">No orders in DB yet. Click <strong>Launch Demo City</strong> to create one.</div>';
+    } else {
+      listEl.innerHTML = orders
+        .map(
+          (o) => `
+          <div class="order-row" data-order-id="${escapeHtml(o.id)}">
+            <div class="order-row-left">
+              <span class="mono" style="font-weight:600;">${escapeHtml(o.id)}</span>
+              <span class="muted" style="font-size:11px;">
+                ₹${Number(o.total).toFixed(2)} • ${escapeHtml(o.payment_status)}${o.assigned_rider_id ? ` • ${escapeHtml(o.assigned_rider_id)}` : ""}${o.delay_reason ? ` • ${escapeHtml(o.delay_reason)}` : ""}
+              </span>
+            </div>
+            <div class="order-row-right">
+              ${o.is_batched ? '<span class="badge warn">BATCH</span>' : ""}
+              <span class="badge ${statusBadgeClass(o.status)}">${escapeHtml(o.status)}</span>
+            </div>
+          </div>`,
+        )
+        .join("");
+
+      listEl.querySelectorAll(".order-row").forEach((row) => {
+        row.addEventListener("click", () => {
+          const ord = orders.find((x) => x.id === row.dataset.orderId);
+          if (!ord) return;
+          const rest = restaurants.find((r) => r.id === ord.restaurant_id) || null;
+          renderActiveOrder({ ...ord, restaurant: rest });
+          if (ord.dropoff) {
+            state.map.setView([ord.dropoff.lat, ord.dropoff.lng], 14);
+          }
+        });
+      });
+
+      // Highlight the newest order in the tracker card immediately on first load
+      if (!state.activeOrder) {
+        const latest = orders[0];
+        const rest = restaurants.find((r) => r.id === latest.restaurant_id) || null;
+        renderActiveOrder({ ...latest, restaurant: rest });
+      }
+    }
   }
 
   function clearMapLayers() {
@@ -212,15 +313,15 @@
     $("btn-refresh-offers").disabled = state.riders.length === 0;
     $("toggle-automove").disabled = state.riders.length === 0;
 
-    $("btn-pay-valid").disabled = !order;
-    $("btn-pay-dup").disabled = !state.lastWebhookEventId;
-    $("btn-pay-forged").disabled = !order;
+    $("btn-pay-valid").disabled = !order || !seeded;
+    $("btn-pay-dup").disabled = !state.lastWebhookEventId || !seeded;
+    $("btn-pay-forged").disabled = !order || !seeded;
 
-    $("btn-status-ready").disabled = !order || order.status !== "ACCEPTED";
-    $("btn-status-picked").disabled = !order || order.status !== "READY" || !order.assigned_rider_id;
-    $("btn-status-delivered").disabled = !order || order.status !== "PICKED_UP";
-    $("btn-status-illegal").disabled = !order;
-    $("btn-support-ask").disabled = !order;
+    $("btn-status-ready").disabled = !order || !seeded || order.status !== "ACCEPTED";
+    $("btn-status-picked").disabled = !order || !seeded || order.status !== "READY" || !order.assigned_rider_id;
+    $("btn-status-delivered").disabled = !order || !seeded || order.status !== "PICKED_UP";
+    $("btn-status-illegal").disabled = !order || !seeded;
+    $("btn-support-ask").disabled = !order || !seeded;
   }
 
   function subscribeSse(orderId, token) {
@@ -646,7 +747,9 @@
   document.addEventListener("DOMContentLoaded", () => {
     initMap();
     pollHealth();
+    loadSnapshot();
     setInterval(pollHealth, 4000);
+    setInterval(loadSnapshot, 5000);
 
     document.querySelectorAll(".tab").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -677,6 +780,7 @@
     $("btn-status-delivered").addEventListener("click", () => updateStatus("DELIVERED"));
     $("btn-status-illegal").addEventListener("click", () => updateStatus("DELIVERED"));
     $("btn-refresh-offers").addEventListener("click", refreshRiders);
+    $("btn-refresh-snapshot").addEventListener("click", loadSnapshot);
     $("btn-support-ask").addEventListener("click", askSupport);
 
     $("toggle-automove").addEventListener("change", (ev) => {
